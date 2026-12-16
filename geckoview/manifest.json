@@ -1,7 +1,7 @@
 {
 	"manifest_version": 2,
 	"name": "Grindr Google OAuth",
-	"version": "1.0.6",
+	"version": "1.1.0",
 	"description": "Gets a Google sign-in token for Grindr through Google's own sign-in page, for third-party Grindr clients",
 	"browser_specific_settings": {
 		"gecko": {
