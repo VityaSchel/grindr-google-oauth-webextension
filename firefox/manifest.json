@@ -3,7 +3,7 @@
 	"name": "Grindr Google OAuth",
 	"homepage_url": "https://git.opengrind.org/open-grind/grindr-google-oauth-webextension",
 	"version": "1.0.6",
-	"description": "Grindr Google OAuth token extractor for third-party Grindr clients",
+	"description": "Gets a Google sign-in token for Grindr through Google's own sign-in page, for third-party Grindr clients",
 	"browser_specific_settings": {
 		"gecko": {
 			"id": "grindr-google-oauth-webextension@opengrind.org",
@@ -24,14 +24,22 @@
 	"content_security_policy": "script-src 'self'; object-src 'self'",
 	"permissions": ["storage"],
 	"browser_action": { "default_title": "Sign in with Google" },
-	"background": { "scripts": ["shared/background.js"], "persistent": false },
+	"background": {
+		"scripts": ["shared/google-authorize.js", "shared/background.js"],
+		"persistent": false
+	},
 	"content_scripts": [
 		{
-			"matches": ["https://web.grindr.com/*"],
-			"js": ["shared/oauth-ui.js", "shared/content.js"],
+			"matches": ["https://accounts.google.com/*"],
+			"js": ["shared/oauth-ui.js", "shared/google-relay-content.js"],
 			"css": ["shared/oauth-ui.css"],
 			"run_at": "document_start"
+		},
+		{
+			"matches": ["https://accounts.google.com/*"],
+			"js": ["shared/google-relay.js", "shared/google-relay-page.js"],
+			"run_at": "document_start",
+			"world": "MAIN"
 		}
-	],
-	"web_accessible_resources": ["shared/gis-core.js", "shared/page-runner.js"]
+	]
 }

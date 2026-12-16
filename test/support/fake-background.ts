@@ -62,13 +62,16 @@ const quietConsole = {
 	log: () => {},
 };
 
-const backgroundScriptPath = (manifest: Manifest) => {
-	const path =
-		manifest.background?.service_worker ??
-		manifest.background?.scripts?.[0];
-	if (!path) throw new Error("the manifest declares no background script");
-	return path;
+const backgroundScriptPaths = (manifest: Manifest) => {
+	const worker = manifest.background?.service_worker;
+	const paths = worker ? [worker] : (manifest.background?.scripts ?? []);
+	if (paths.length === 0) {
+		throw new Error("the manifest declares no background script");
+	}
+	return paths;
 };
+
+export const AUTHORIZE_CONFIG = "shared/google-authorize.json";
 
 export const createExtension = ({
 	target,
@@ -88,8 +91,11 @@ export const createExtension = ({
 	const faults = {
 		sessionGetRejects: false,
 		getManifestThrows: false,
+		configFetchRejects: false,
 		native,
 	};
+	const fetches: string[] = [];
+	const imported: string[] = [];
 	let actionClickListener: (() => Promise<void>) | undefined;
 	let nextTabId = DEFAULT_TAB_ID;
 	let nativeMessagingLookups = 0;
@@ -196,15 +202,35 @@ export const createExtension = ({
 		...toolbarButton(),
 	};
 
-	runScript({
-		source: source(backgroundScriptPath(manifest)),
-		globals: {
-			...extensionNamespace({ target, api }),
-			setTimeout: backgroundClock.setTimeout,
-			clearTimeout: backgroundClock.clearTimeout,
-			console: quietConsole,
-		},
-	});
+	const fetch = async (url: string) => {
+		fetches.push(url);
+		if (faults.configFetchRejects) throw new TypeError("NetworkError");
+		if (url !== getURL(AUTHORIZE_CONFIG)) {
+			throw new TypeError(`unexpected fetch of ${url}`);
+		}
+		const body = source(AUTHORIZE_CONFIG);
+		return { json: async () => JSON.parse(body) };
+	};
+
+	const scope: Record<string, unknown> = {};
+	const globals: Record<string, unknown> = {
+		...extensionNamespace({ target, api }),
+		globalThis: scope,
+		crypto,
+		fetch,
+		setTimeout: backgroundClock.setTimeout,
+		clearTimeout: backgroundClock.clearTimeout,
+		console: quietConsole,
+	};
+	if (manifest.background?.service_worker) {
+		scope.importScripts = (path: string) => {
+			imported.push(path);
+			runScript({ source: source(`shared/${path}`), globals });
+		};
+	}
+	for (const path of backgroundScriptPaths(manifest)) {
+		runScript({ source: source(path), globals });
+	}
 
 	const dispatch = ({
 		message,
@@ -242,6 +268,8 @@ export const createExtension = ({
 		faults,
 		session,
 		nativeCalls,
+		fetches,
+		imported,
 		tabCreates,
 		tabUpdates,
 		messages,

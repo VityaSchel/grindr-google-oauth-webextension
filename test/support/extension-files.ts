@@ -13,7 +13,14 @@ export type Manifest = {
 	action?: object;
 	browser_action?: object;
 	background?: { service_worker?: string; scripts?: string[] };
-	content_scripts?: Array<{ js?: string[]; css?: string[] }>;
+	content_scripts?: Array<{
+		matches?: string[];
+		js?: string[];
+		css?: string[];
+		run_at?: string;
+		world?: string;
+		all_frames?: boolean;
+	}>;
 	web_accessible_resources?: WebAccessibleResource[];
 	icons?: Record<string, string>;
 };

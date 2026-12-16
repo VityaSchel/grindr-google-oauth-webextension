@@ -8,6 +8,8 @@
 	let cardEl = null;
 	let buttonEl = null;
 	let errorEl = null;
+	let phase = "signing-in";
+	let retry = null;
 
 	const element = (tag, className, text) => {
 		const el = document.createElement(tag);
@@ -16,15 +18,19 @@
 		return el;
 	};
 
-	const mount = () => {
+	const mount = ({ onRetry = null } = {}) => {
+		retry = onRetry;
+		if (cardEl?.isConnected) return;
 		document.documentElement.classList.add("grindr-oauth-active");
 
 		const overlay = element("div", "grindr-oauth-overlay");
 		cardEl = element("div", "grindr-oauth-card");
 
-		buttonEl = element("button", "grindr-oauth-button", "Loading...");
+		buttonEl = element("button", "grindr-oauth-button");
 		buttonEl.type = "button";
-		buttonEl.disabled = true;
+		buttonEl.addEventListener("click", () => {
+			if (phase === "failed" && retry) retry();
+		});
 
 		errorEl = element("p", "grindr-oauth-error");
 		errorEl.setAttribute("role", "alert");
@@ -33,6 +39,7 @@
 		cardEl.append(buttonEl, errorEl);
 		overlay.append(cardEl);
 		document.documentElement.append(overlay);
+		setPhase(phase);
 	};
 
 	const setError = (message) => {
@@ -41,23 +48,18 @@
 		errorEl.hidden = !message;
 	};
 
-	const setPhase = (phase) => {
+	const setPhase = (next) => {
+		phase = next;
 		if (!buttonEl) return;
-		if (phase !== "failed") setError("");
-		if (phase === "loading") {
-			buttonEl.disabled = true;
-			buttonEl.textContent = "Loading...";
-		} else if (phase === "ready") {
-			buttonEl.disabled = false;
-			buttonEl.textContent = "Sign in with Google";
-			buttonEl.focus();
-		} else if (phase === "signing-in") {
-			buttonEl.disabled = true;
-			buttonEl.textContent = "Signing in with Google...";
-		} else if (phase === "failed") {
+		if (next === "failed") {
 			buttonEl.disabled = false;
 			buttonEl.textContent = "Try again";
+			buttonEl.focus();
+			return;
 		}
+		setError("");
+		buttonEl.disabled = true;
+		buttonEl.textContent = "Signing in with Google...";
 	};
 
 	const selectContents = (node) => {

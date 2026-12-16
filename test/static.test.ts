@@ -135,30 +135,64 @@ describe("static", () => {
 			expect([...paths].filter((path) => !exists(path))).toEqual([]);
 		});
 
-		test(`${target}: the page scripts content.js injects are web accessible`, () => {
-			const { manifest, source } = targetFiles(target);
-			const declared =
-				/PAGE_SCRIPTS\s*=\s*(\[[^\]]*\])/.exec(
-					source("shared/content.js"),
-				)?.[1] ?? "[]";
-			const pageScripts = JSON.parse(
-				declared.replace(/,\s*\]/, "]"),
-			) as string[];
-			const accessible = webAccessiblePaths(manifest);
-			expect(pageScripts.length).toBeGreaterThan(0);
-			for (const path of pageScripts) expect(accessible).toContain(path);
+		test(`${target}: content scripts run only on Google's sign-in origin, top frame, at document_start`, () => {
+			const { manifest } = targetFiles(target);
+			const entries = manifest.content_scripts ?? [];
+			expect(entries).toHaveLength(2);
+			for (const entry of entries) {
+				expect(entry.matches).toEqual([
+					"https://accounts.google.com/*",
+				]);
+				expect(entry.run_at).toBe("document_start");
+				expect(entry.all_frames).toBeUndefined();
+			}
 		});
 
-		test(`${target}: token.html references only existing files`, () => {
-			const { source, exists } = targetFiles(target);
-			const references = [
-				...source("shared/token.html").matchAll(
-					/(?:src|href)="([^"]+)"/g,
-				),
-			].map(([, reference]) => `shared/${reference}`);
-			expect(
-				references.filter((reference) => !exists(reference)),
-			).toEqual([]);
+		test(`${target}: the page world loads the relay before its glue and nothing else`, () => {
+			const { manifest, source } = targetFiles(target);
+			const entries = manifest.content_scripts ?? [];
+			const page = entries.filter((entry) => entry.world === "MAIN");
+			const isolated = entries.filter((entry) => entry.world !== "MAIN");
+			expect(page.map((entry) => entry.js)).toEqual([
+				["shared/google-relay.js", "shared/google-relay-page.js"],
+			]);
+			for (const path of page.flatMap((entry) => entry.js ?? [])) {
+				expect(source(path)).not.toMatch(/\b(?:browser|chrome)\./);
+			}
+			expect(isolated.flatMap((entry) => entry.js ?? [])).toEqual([
+				"shared/oauth-ui.js",
+				"shared/google-relay-content.js",
+			]);
+		});
+
+		for (const page of ["token.html", "start.html"]) {
+			test(`${target}: ${page} references only existing files`, () => {
+				const { source, exists } = targetFiles(target);
+				const references = [
+					...source(`shared/${page}`).matchAll(
+						/(?:src|href)="([^"]+)"/g,
+					),
+				].map(([, reference]) => `shared/${reference}`);
+				expect(references.length).toBeGreaterThan(0);
+				expect(
+					references.filter((reference) => !exists(reference)),
+				).toEqual([]);
+			});
+		}
+
+		test(`${target}: nothing loads Grindr Web any more`, () => {
+			const { source } = targetFiles(target);
+			const scripts = listRepositoryDirectory("shared").filter((name) =>
+				/\.(?:js|html)$/.test(name),
+			);
+			for (const name of scripts) {
+				expect(source(`shared/${name}`)).not.toContain(
+					"web.grindr.com",
+				);
+			}
+			expect(readRepositoryFile(`${target}/manifest.json`)).not.toContain(
+				"web.grindr.com",
+			);
 		});
 	}
 

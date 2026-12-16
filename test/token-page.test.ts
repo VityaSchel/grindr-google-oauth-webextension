@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { makeAccessToken } from "./support/access-tokens";
 import { TEXT } from "./support/extension-contract";
 import { TARGETS } from "./support/extension-files";
-import { closeOpenPages, track } from "./support/sign-in-flow";
+import { closeOpenPages, track } from "./support/open-pages";
 import { openTokenPage, type TokenPageOptions } from "./support/token-page";
 import { waitFor } from "./support/waiting";
 
@@ -53,13 +53,29 @@ for (const target of TARGETS) {
 			expect(page.ui.token.textContent).toBe("ya29.a/b+c=d");
 		});
 
-		for (const [label, hash] of [
-			["an empty hash", ""],
-			["no hash", null],
-			["a garbled hash", "%E0%A4%A"],
+		test("without a hash the page takes its token from the background once", async () => {
+			const token = makeAccessToken();
+			const page = open(null, { held: token });
+			await waitFor(() => page.ui.find("token"), { label: "token" });
+			expect(page.ui.token.textContent).toBe(token);
+			expect(page.asked).toEqual([{ type: "take-token" }]);
+			expect(page.replaceCalls).toEqual([]);
+		});
+
+		test("a token in the hash is shown without asking the background", () => {
+			const page = open(makeAccessToken(), { held: makeAccessToken() });
+			expect(page.asked).toEqual([]);
+		});
+
+		for (const [label, hash, held] of [
+			["an empty hash with nothing held", "", null],
+			["no hash with nothing held", null, null],
+			["no hash and an unreachable background", null, "rejects"],
+			["a garbled hash with nothing held", "%E0%A4%A", null],
 		] as const) {
-			test(`${label} shows No token here`, () => {
-				const page = open(hash);
+			test(`${label} shows No token here`, async () => {
+				const page = open(hash, { held });
+				await waitFor(() => page.ui.find("title"), { label: "title" });
 				const { ui } = page;
 				expect(ui.title.textContent).toBe(TEXT.missingTitle);
 				expect(ui.status.textContent).toBe(TEXT.missingStatus);

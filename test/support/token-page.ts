@@ -8,10 +8,13 @@ import {
 	installClipboard,
 	selectedText,
 } from "./page-window";
-import { runScript } from "./script-runner";
+import { extensionNamespace, runScript } from "./script-runner";
+
+export type HeldToken = string | null | "rejects";
 
 export type TokenPageOptions = ClipboardOptions & {
 	hash: string | null;
+	held?: HeldToken;
 	replaceStateThrows?: boolean;
 };
 
@@ -19,7 +22,12 @@ type ReplaceStateArguments = [state: unknown, unused: string, url?: string];
 
 export const openTokenPage = (
 	target: Target,
-	{ hash, replaceStateThrows = false, ...clipboardOptions }: TokenPageOptions,
+	{
+		hash,
+		held = null,
+		replaceStateThrows = false,
+		...clipboardOptions
+	}: TokenPageOptions,
 ) => {
 	const files = targetFiles(target);
 	const pageUrl = `${extensionBaseUrl(target)}shared/token.html`;
@@ -57,7 +65,18 @@ export const openTokenPage = (
 			window.history.replaceState(...call);
 		},
 	};
+	const asked: unknown[] = [];
+	const api = {
+		runtime: {
+			sendMessage: async (message: unknown) => {
+				asked.push(message);
+				if (held === "rejects") throw new Error("no receiver");
+				return held === null ? {} : { token: held };
+			},
+		},
+	};
 	const globals = {
+		...extensionNamespace({ target, api }),
 		window,
 		document,
 		location: window.location,
@@ -85,6 +104,7 @@ export const openTokenPage = (
 		references,
 		inlineStyles,
 		replaceCalls,
+		asked,
 		clipboard,
 		ui: pageUi(window),
 		html: () => document.documentElement.outerHTML,

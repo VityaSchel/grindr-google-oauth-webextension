@@ -3,7 +3,9 @@
 > [!NOTE]
 > If you're an Android user, you might be looking for [Open Grind](https://opengrind.org) or [Open Grind Google OAuth Android app](https://git.opengrind.org/open-grind/google-oauth-app) instead.
 
-WebExtension that gets OAuth access token via Google Identity Services (GIS) for Grindr sign-in. Made possible by the fact that GIS refuses to run in embedded app WebViews, and GeckoView forbids the host app from injecting JS into pages.
+WebExtension that gets a Google OAuth access token for Grindr sign-in. It opens Google's own sign-in page with the settings Grindr Web used and catches the token where Google hands it to the page that opened it. It doesn't load Grindr Web, which closes on January 20, 2027. An extension is needed because Google refuses to sign in inside embedded app WebViews, and GeckoView doesn't let the host app inject JS into pages.
+
+The extension runs on `accounts.google.com` only in tabs it opened itself and leaves every other Google sign-in alone.
 
 ![Screenshot](./contrib/screenshot.avif)
 
@@ -26,15 +28,13 @@ Alternatively, clone the repository yourself and build the extension using `./bu
 
 1. Install the extension
 2. Click the toolbar icon
-3. A new tab opens with a button
-4. Click "Sign in with Google"
-5. Complete the OAuth flow in the Google window that opens
-6. Tap "Copy token" on the page and paste it into the host app
+3. Sign in on the Google page that opens in a new tab
+4. Tap "Copy token" on the page that follows and paste it into the host app
 
 **GeckoView**:
 
-1. Install the extension as a built-in (see above) and load `https://web.grindr.com/` in a `GeckoSession`. If the session is private, allow the extension in private browsing.
-2. The content script blanks the page and shows a "Sign in with Google" button. After the user signs in, the token is sent to your app over native messaging.
+1. Install the extension as a built-in (see above) and load `shared/start.html` from its base URL (`extension.metaData.baseUrl`) in a `GeckoSession`. If the session is private, allow the extension in private browsing.
+2. The start page opens Google's sign-in. After the user signs in, the token is sent to your app over native messaging.
 3. Register the delegate on the extension:
 
 ```kotlin

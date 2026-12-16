@@ -1,7 +1,11 @@
-export const SIGN_IN_URL = "https://web.grindr.com/";
 export const NATIVE_APP = "grindr_google_oauth";
 export const RESULT_CHANNEL = "grindr-google-oauth:result";
-export const GIS_CLIENT_URL = "https://accounts.google.com/gsi/client";
+export const ARMED_KEY = "grindr-google-oauth:armed";
+export const ARMED_FOR_MS = 30 * 60 * 1000;
+export const GOOGLE_ORIGIN = "https://accounts.google.com";
+export const GOOGLE_PAGE = `${GOOGLE_ORIGIN}/signin/oauth/consent`;
+export const RELAY_REDIRECT =
+	/^storagerelay:\/\/https\/web\.grindr\.com\?id=auth[1-9]\d{5}$/;
 
 export const TEXT = {
 	tokenTitle: "Your Google sign-in token",
@@ -16,8 +20,10 @@ export const TEXT = {
 	refused: "The app didn't accept the token.",
 	deliveryFailed: "Couldn't hand the token to the app.",
 	extensionGone:
-		"The extension was updated or turned off. Reload the page to sign in again.",
-	signIn: "Sign in with Google",
+		"The extension was updated or turned off. Start the sign-in again.",
+	restartFailed: "Couldn't start the sign-in again.",
+	canceled: "Sign-in canceled.",
+	startFailed: "Couldn't open Google's sign-in page.",
 	signingIn: "Signing in with Google...",
 	tryAgain: "Try again",
 };

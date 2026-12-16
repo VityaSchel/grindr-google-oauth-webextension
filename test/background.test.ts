@@ -1,11 +1,17 @@
 import { describe, expect, test } from "bun:test";
 
 import { makeAccessToken } from "./support/access-tokens";
-import { NATIVE_APP, SIGN_IN_URL, TEXT } from "./support/extension-contract";
-import { BROWSER_TARGETS, TARGETS } from "./support/extension-files";
+import { NATIVE_APP, RELAY_REDIRECT, TEXT } from "./support/extension-contract";
 import {
+	BROWSER_TARGETS,
+	readRepositoryFile,
+	TARGETS,
+} from "./support/extension-files";
+import {
+	AUTHORIZE_CONFIG,
 	createExtension,
 	DEFAULT_TAB_ID,
+	type Extension,
 	fromTab,
 	type NativeMode,
 	nativePayloads,
@@ -15,6 +21,23 @@ import { flush } from "./support/waiting";
 const fromDefaultTab = fromTab(DEFAULT_TAB_ID);
 const otherTabId = DEFAULT_TAB_ID + 1;
 const ready = { type: "ready" };
+const takeToken = { type: "take-token" };
+const config = JSON.parse(readRepositoryFile(AUTHORIZE_CONFIG)) as {
+	endpoint: string;
+	params: Record<string, string>;
+};
+
+const expectSignInUrl = (url: string) => {
+	const parsed = new URL(url);
+	expect(`${parsed.origin}${parsed.pathname}`).toBe(config.endpoint);
+	for (const [name, value] of Object.entries(config.params)) {
+		expect(parsed.searchParams.get(name)).toBe(value);
+	}
+	expect(parsed.searchParams.get("redirect_uri")).toMatch(RELAY_REDIRECT);
+};
+
+const tokenPageUrl = (extension: Extension) =>
+	extension.getURL("shared/token.html");
 
 for (const target of TARGETS) {
 	describe(`${target} background`, () => {
@@ -77,13 +100,19 @@ for (const target of TARGETS) {
 
 for (const target of BROWSER_TARGETS) {
 	describe(`${target} background, browser manifest`, () => {
-		test("clicking the toolbar button opens a blank tab, arms it, then navigates it to the sign-in page", async () => {
+		test("clicking the toolbar button opens a blank tab, arms it, then navigates it to Google's sign-in page", async () => {
 			const extension = createExtension({ target });
 			await extension.armTab();
 			expect(extension.tabCreates).toEqual([{ url: "about:blank" }]);
-			expect(extension.tabUpdates).toEqual([
-				{ id: DEFAULT_TAB_ID, url: SIGN_IN_URL },
+			expect(extension.tabUpdates).toHaveLength(1);
+			expect(extension.tabUpdates[0]?.id).toBe(DEFAULT_TAB_ID);
+			expectSignInUrl(extension.tabUpdates[0]?.url ?? "");
+			expect(extension.fetches).toEqual([
+				extension.getURL(AUTHORIZE_CONFIG),
 			]);
+			expect(extension.imported).toEqual(
+				target === "chrome" ? ["google-authorize.js"] : [],
+			);
 			const armed = extension.dispatch({
 				message: ready,
 				sender: fromDefaultTab,
@@ -142,40 +171,46 @@ for (const target of BROWSER_TARGETS) {
 			});
 		}
 
-		test("a token message is refused and never forwarded, stored or navigated", async () => {
-			const extension = createExtension({ target });
-			await extension.armTab();
-			const token = makeAccessToken();
-			const refused = extension.dispatch({
-				message: { type: "token", token },
-				sender: fromDefaultTab,
+		for (const storage of ["as-manifest", "absent"] as const) {
+			test(`a token from a tab is kept for its token page, which takes it once (storage ${storage})`, async () => {
+				const extension = createExtension({ target, storage });
+				await extension.armTab();
+				const token = makeAccessToken();
+				const delivered = extension.dispatch({
+					message: { type: "token", token },
+					sender: fromDefaultTab,
+				});
+				expect(await delivered.reply).toEqual({ delivered: true });
+				expect(extension.tabUpdates.at(-1)).toEqual({
+					id: DEFAULT_TAB_ID,
+					url: tokenPageUrl(extension),
+				});
+				expect(extension.nativeMessagingLookups).toBe(0);
+				expect(
+					await extension.dispatch({
+						message: takeToken,
+						sender: fromTab(otherTabId),
+					}).reply,
+				).toEqual({ token: undefined });
+				expect(
+					await extension.dispatch({
+						message: takeToken,
+						sender: fromDefaultTab,
+					}).reply,
+				).toEqual({ token });
+				expect(
+					await extension.dispatch({
+						message: takeToken,
+						sender: fromDefaultTab,
+					}).reply,
+				).toEqual({ token: undefined });
+				expect(JSON.stringify([...extension.session])).not.toContain(
+					token,
+				);
 			});
-			expect(await refused.reply).toEqual({
-				delivered: false,
-				error: TEXT.refused,
-			});
-			await flush();
-			extension.backgroundClock.advance(20000);
-			await flush();
-			expect(refused.replies).toHaveLength(1);
-			expect(extension.nativeMessagingLookups).toBe(0);
-			expect(extension.tabUpdates).toEqual([
-				{ id: DEFAULT_TAB_ID, url: SIGN_IN_URL },
-			]);
-			expect(JSON.stringify([...extension.session])).not.toContain(token);
-		});
+		}
 
-		test("an error report gets an empty reply and never touches native messaging", async () => {
-			const extension = createExtension({ target });
-			const reply = extension.dispatch({
-				message: { type: "error", error: "access_denied" },
-				sender: fromDefaultTab,
-			});
-			expect(await reply.reply).toEqual({});
-			expect(extension.nativeMessagingLookups).toBe(0);
-		});
-
-		test("the armed tab stays armed after a token message", async () => {
+		test("a token disarms its tab", async () => {
 			const extension = createExtension({ target });
 			await extension.armTab();
 			await extension.dispatch({
@@ -187,7 +222,93 @@ for (const target of BROWSER_TARGETS) {
 					message: ready,
 					sender: fromDefaultTab,
 				}).reply,
+			).toEqual({ armed: false });
+		});
+
+		test("a token without a sender tab or without text is refused and goes nowhere", async () => {
+			const extension = createExtension({ target });
+			for (const [token, sender] of [
+				[makeAccessToken(), undefined],
+				["", fromDefaultTab],
+				[42, fromDefaultTab],
+			] as const) {
+				expect(
+					await extension.dispatch({
+						message: { type: "token", token },
+						sender,
+					}).reply,
+				).toEqual({ delivered: false, error: TEXT.refused });
+			}
+			expect(extension.tabUpdates).toEqual([]);
+			expect(extension.session.size).toBe(0);
+		});
+
+		test("closing a tab drops the token its page never took", async () => {
+			const extension = createExtension({ target });
+			const token = makeAccessToken();
+			await extension.dispatch({
+				message: { type: "token", token },
+				sender: fromDefaultTab,
+			}).reply;
+			extension.removeTab(DEFAULT_TAB_ID);
+			await flush();
+			expect(JSON.stringify([...extension.session])).not.toContain(token);
+		});
+
+		test("an error report gets an empty reply and never touches native messaging", async () => {
+			const extension = createExtension({ target });
+			const reply = extension.dispatch({
+				message: { type: "error", error: "Sign-in canceled." },
+				sender: fromDefaultTab,
+			});
+			expect(await reply.reply).toEqual({});
+			expect(extension.nativeMessagingLookups).toBe(0);
+		});
+	});
+}
+
+for (const target of TARGETS) {
+	describe(`${target} background, restart`, () => {
+		test("a restart arms the sender tab and answers a fresh Google sign-in URL", async () => {
+			const extension = createExtension({ target });
+			const first = (await extension.dispatch({
+				message: { type: "restart" },
+				sender: fromDefaultTab,
+			}).reply) as { url: string };
+			const second = (await extension.dispatch({
+				message: { type: "restart" },
+				sender: fromDefaultTab,
+			}).reply) as { url: string };
+			expectSignInUrl(first.url);
+			expectSignInUrl(second.url);
+			expect(
+				new URL(first.url).searchParams.get("redirect_uri"),
+			).not.toBe(new URL(second.url).searchParams.get("redirect_uri"));
+			expect(
+				await extension.dispatch({
+					message: ready,
+					sender: fromDefaultTab,
+				}).reply,
 			).toEqual({ armed: true });
+			expect(extension.fetches).toHaveLength(1);
+		});
+
+		test("a failed settings load answers an empty restart and the next restart loads them again", async () => {
+			const extension = createExtension({ target });
+			extension.faults.configFetchRejects = true;
+			expect(
+				await extension.dispatch({
+					message: { type: "restart" },
+					sender: fromDefaultTab,
+				}).reply,
+			).toEqual({});
+			extension.faults.configFetchRejects = false;
+			const { url } = (await extension.dispatch({
+				message: { type: "restart" },
+				sender: fromDefaultTab,
+			}).reply) as { url: string };
+			expectSignInUrl(url);
+			expect(extension.fetches).toHaveLength(2);
 		});
 	});
 }

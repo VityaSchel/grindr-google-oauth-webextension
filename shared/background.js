@@ -2,15 +2,24 @@
 	"use strict";
 
 	const api = typeof browser !== "undefined" ? browser : chrome;
-	const SIGN_IN_URL = "https://web.grindr.com/";
+	if (
+		!globalThis.__grindrGoogleAuthorize &&
+		typeof globalThis.importScripts === "function"
+	) {
+		globalThis.importScripts("google-authorize.js");
+	}
+	const AUTHORIZE_CONFIG = "shared/google-authorize.json";
+	const TOKEN_PAGE = "shared/token.html";
 	const NATIVE_APP = "grindr_google_oauth";
 	const NATIVE_ACK_TIMEOUT_MS = 10000;
 	const NO_ANSWER = "The app didn't answer.";
 	const REFUSED = "The app didn't accept the token.";
 	const ARMED_KEY = "armedTabs";
+	const TOKENS_KEY = "tokens";
 
 	const sessionStore = api.storage?.session ?? null;
 	const armedMemory = new Set();
+	const tokensMemory = new Map();
 
 	let queue = Promise.resolve();
 	const serialize = (task) => {
@@ -53,6 +62,48 @@
 		},
 	};
 
+	const tokens = {
+		put(tabId, token) {
+			return serialize(async () => {
+				if (!sessionStore) return void tokensMemory.set(tabId, token);
+				const { [TOKENS_KEY]: held = {} } =
+					await sessionStore.get(TOKENS_KEY);
+				await sessionStore.set({
+					[TOKENS_KEY]: { ...held, [tabId]: token },
+				});
+			});
+		},
+		take(tabId) {
+			return serialize(async () => {
+				if (!sessionStore) {
+					const token = tokensMemory.get(tabId);
+					tokensMemory.delete(tabId);
+					return token;
+				}
+				const { [TOKENS_KEY]: held = {} } =
+					await sessionStore.get(TOKENS_KEY);
+				if (!(tabId in held)) return undefined;
+				const { [tabId]: token, ...rest } = held;
+				await sessionStore.set({ [TOKENS_KEY]: rest });
+				return token;
+			});
+		},
+	};
+
+	let configLoad = null;
+	const authorizeConfig = () =>
+		(configLoad ??= fetch(api.runtime.getURL(AUTHORIZE_CONFIG))
+			.then((response) => response.json())
+			.catch((error) => {
+				configLoad = null;
+				throw error;
+			}));
+
+	const signInUrl = async () =>
+		globalThis.__grindrGoogleAuthorize.authorizeUrl(
+			await authorizeConfig(),
+		);
+
 	const isGeckoViewBuiltIn = () =>
 		(api.runtime.getManifest().permissions || []).includes(
 			"geckoViewAddons",
@@ -82,15 +133,29 @@
 		});
 
 	const openSignInTab = async () => {
+		const url = await signInUrl();
 		const tab = await api.tabs.create({ url: "about:blank" });
 		if (tab?.id === undefined) return;
 		await armed.add(tab.id);
-		await api.tabs.update(tab.id, { url: SIGN_IN_URL });
+		await api.tabs.update(tab.id, { url });
 	};
 
-	const handleToken = async (token) => {
-		if (!isGeckoViewBuiltIn()) return { delivered: false, error: REFUSED };
-		return sendToNativeApp({ type: "token", token });
+	const handleToken = async (token, tabId) => {
+		if (isGeckoViewBuiltIn()) {
+			return sendToNativeApp({ type: "token", token });
+		}
+		if (typeof token !== "string" || !token || tabId === undefined) {
+			return { delivered: false, error: REFUSED };
+		}
+		await tokens.put(tabId, token);
+		await armed.delete(tabId);
+		await api.tabs.update(tabId, { url: api.runtime.getURL(TOKEN_PAGE) });
+		return { delivered: true };
+	};
+
+	const restart = async (tabId) => {
+		if (tabId !== undefined) await armed.add(tabId);
+		return { url: await signInUrl() };
 	};
 
 	const handleError = async (error) => {
@@ -107,6 +172,7 @@
 	if (api.tabs?.onRemoved) {
 		api.tabs.onRemoved.addListener((tabId) => {
 			armed.delete(tabId);
+			tokens.take(tabId);
 		});
 	}
 
@@ -133,9 +199,24 @@
 					{ armed: false },
 				);
 			case "token":
-				return respond(sendResponse, () => handleToken(message.token), {
-					delivered: false,
-				});
+				return respond(
+					sendResponse,
+					() => handleToken(message.token, tabId),
+					{ delivered: false },
+				);
+			case "take-token":
+				return respond(
+					sendResponse,
+					async () => ({
+						token:
+							tabId === undefined
+								? undefined
+								: await tokens.take(tabId),
+					}),
+					{},
+				);
+			case "restart":
+				return respond(sendResponse, () => restart(tabId), {});
 			case "error":
 				return respond(
 					sendResponse,
