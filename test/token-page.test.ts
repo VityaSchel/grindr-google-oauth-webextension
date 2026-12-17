@@ -62,6 +62,20 @@ for (const target of TARGETS) {
 			expect(page.replaceCalls).toEqual([]);
 		});
 
+		test("as a plain page without extension APIs, a token in the hash is still shown", () => {
+			const token = makeAccessToken();
+			const page = open(token, { extensionApi: false });
+			expect(page.ui.token.textContent).toBe(token);
+			expect(page.window.location.hash).toBe("");
+		});
+
+		test("as a plain page without extension APIs and without a hash, it shows No token here", async () => {
+			const page = open(null, { extensionApi: false });
+			await waitFor(() => page.ui.find("title"), { label: "title" });
+			expect(page.ui.title.textContent).toBe(TEXT.missingTitle);
+			expect(page.asked).toEqual([]);
+		});
+
 		test("a token in the hash is shown without asking the background", () => {
 			const page = open(makeAccessToken(), { held: makeAccessToken() });
 			expect(page.asked).toEqual([]);

@@ -1,7 +1,13 @@
 (() => {
 	"use strict";
 
-	const api = typeof browser !== "undefined" ? browser : chrome;
+	// GeckoView apps may open this page as a plain resource, without extension APIs
+	const api =
+		typeof browser !== "undefined"
+			? browser
+			: typeof chrome !== "undefined"
+				? chrome
+				: null;
 
 	const decode = (value) => {
 		try {
@@ -12,6 +18,7 @@
 	};
 
 	const takeFromBackground = async () => {
+		if (!api?.runtime?.sendMessage) return "";
 		try {
 			const reply = await api.runtime.sendMessage({ type: "take-token" });
 			return typeof reply?.token === "string" ? reply.token : "";

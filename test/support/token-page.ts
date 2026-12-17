@@ -15,6 +15,7 @@ export type HeldToken = string | null | "rejects";
 export type TokenPageOptions = ClipboardOptions & {
 	hash: string | null;
 	held?: HeldToken;
+	extensionApi?: boolean;
 	replaceStateThrows?: boolean;
 };
 
@@ -25,6 +26,7 @@ export const openTokenPage = (
 	{
 		hash,
 		held = null,
+		extensionApi = true,
 		replaceStateThrows = false,
 		...clipboardOptions
 	}: TokenPageOptions,
@@ -76,7 +78,7 @@ export const openTokenPage = (
 		},
 	};
 	const globals = {
-		...extensionNamespace({ target, api }),
+		...(extensionApi ? extensionNamespace({ target, api }) : {}),
 		window,
 		document,
 		location: window.location,
